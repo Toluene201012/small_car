@@ -1,0 +1,10 @@
+.settings/
+Debug/
+Release/
+bin/
+obj/
+*.bak
+*.dep
+*.uvgui.*
+*.uvoptx
+.mxproject
