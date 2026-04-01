@@ -58,28 +58,65 @@ static void MX_TIM1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* 按照原理图控制电机方向和速度 */
+
+/**
+  * @brief  设置电机速度和方向
+  * @param  motor_id: 电机编号 (1-4)
+  * @param  speed: 速度值 (-999 到 999)
+  */
 void Set_Motor_Speed(int motor_id, int speed)
 {
+    // 1. 计算占空比绝对值并限幅 (ARR=999)
     uint16_t pwm_val = abs(speed);
-    if (pwm_val > 999) pwm_val = 999; // 限制最大占空比
+    if (pwm_val > 999) pwm_val = 999;
 
-    GPIO_PinState pin1 = (speed >= 0) ? GPIO_PIN_SET : GPIO_PIN_RESET;
-    GPIO_PinState pin2 = (speed >= 0) ? GPIO_PIN_RESET : GPIO_PIN_SET;
+    // 2. 核心逻辑：正转、反转、或停止
+    GPIO_PinState pin1, pin2;
 
-    // 根据原理图分配 GPIO 引脚
-    if (motor_id == 1) { // M1: PC0/PC1
-        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, pin1); HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, pin2);
-        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pwm_val);
-    } else if (motor_id == 2) { // M2: PC2/PC3
-        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_2, pin1); HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, pin2);
-        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, pwm_val);
-    } else if (motor_id == 3) { // M3: PC4/PC5
-        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4, pin1); HAL_GPIO_WritePin(GPIOC, GPIO_PIN_5, pin2);
-        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, pwm_val);
-    } else if (motor_id == 4) { // M4: PC6/PC7
-        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, pin1); HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, pin2);
-        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4, pwm_val);
+    if (speed > 0) {
+        // 正转：引脚一高一低
+        pin1 = GPIO_PIN_SET;
+        pin2 = GPIO_PIN_RESET;
+    } else if (speed < 0) {
+        // 反转：引脚一低一高
+        pin1 = GPIO_PIN_RESET;
+        pin2 = GPIO_PIN_SET;
+    } else {
+        // 停止：速度为0时，两个引脚全部拉低，防止电机爬行或乱转
+        pin1 = GPIO_PIN_RESET;
+        pin2 = GPIO_PIN_RESET;
+        pwm_val = 0;
+    }
+
+    // 3. 根据原理图分配 GPIO 和 TIM1 通道
+    switch (motor_id)
+    {
+        case 1: // 左前轮 (M1): PC0/PC1 控制方向, PA8(CH1) 控制速度
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, pin1);
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, pin2);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pwm_val);
+            break;
+
+        case 2: // 右前轮 (M2): PC2/PC3 控制方向, PA9(CH2) 控制速度
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_2, pin1);
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, pin2);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, pwm_val);
+            break;
+
+        case 3: // 左后轮 (M3): PC4/PC5 控制方向, PA10(CH3) 控制速度
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4, pin1);
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_5, pin2);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, pwm_val);
+            break;
+
+        case 4: // 右后轮 (M4): PC6/PC7 控制方向, PA11(CH4) 控制速度
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, pin1);
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, pin2);
+            __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4, pwm_val);
+            break;
+
+        default:
+            break;
     }
 }
 
@@ -116,10 +153,14 @@ int main(void)
   MX_GPIO_Init();
   MX_TIM1_Init();
   /* USER CODE BEGIN 2 */
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
+    // 1. 开启四个通道的 PWM 输出
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
+
+    // 2. 【关键】开启 TIM1 的主输出总开关（针对高级定时器）
+    __HAL_TIM_MOE_ENABLE(&htim1);
 
   /* USER CODE END 2 */
 
@@ -130,6 +171,32 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+	  PS2_Read_Data(); // 获取遥控信号
+
+	  	  int x = PS2_Data.Rocker_LX; // 横移信号
+	  	  int y = PS2_Data.Rocker_LY; // 前后信号
+	  	  int w = PS2_Data.Rocker_RX; // 自转信号
+
+	  	  // 死区过滤
+	  	  if (abs(x) < 15) {
+	  	      x = 0;
+	  	  }
+	  	  if (abs(y) < 15) {
+	  	      y = 0;
+	  	  }
+	  	  if (abs(w) < 15) {
+	  	      w = 0;
+	  	  }
+
+	  	  // 麦克纳姆轮公式计算
+	  	  // 这里的 *7 是为了把摇杆范围映射到 PWM 范围 (127 * 7 ≈ 900)
+	  	  Set_Motor_Speed(1, (y + x + w) * 7); // 左前
+	  	  Set_Motor_Speed(2, (y - x - w) * 7); // 右前
+	  	  Set_Motor_Speed(3, (y - x + w) * 7); // 左后
+	  	  Set_Motor_Speed(4, (y + x - w) * 7); // 右后
+
+
+	  	  HAL_Delay(20); // 50Hz 刷新率
   }
   /* USER CODE END 3 */
 }
@@ -146,10 +213,13 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -159,12 +229,12 @@ void SystemClock_Config(void)
   */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
   {
     Error_Handler();
   }
@@ -259,6 +329,7 @@ static void MX_GPIO_Init(void)
 /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
+  __HAL_RCC_GPIOD_CLK_ENABLE();
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
@@ -311,31 +382,6 @@ void Error_Handler(void)
   __disable_irq();
   while (1)
   {
-	  PS2_Read_Data(); // 获取遥控信号
-
-	  int x = PS2_Data.Rocker_LX; // 横移信号
-	  int y = PS2_Data.Rocker_LY; // 前后信号
-	  int w = PS2_Data.Rocker_RX; // 自转信号
-
-	  // 死区过滤
-	  if (abs(x) < 15) {
-	      x = 0;
-	  }
-	  if (abs(y) < 15) {
-	      y = 0;
-	  }
-	  if (abs(w) < 15) {
-	      w = 0;
-	  }
-
-	  // 麦克纳姆轮公式计算
-	  // 这里的 *7 是为了把摇杆范围映射到 PWM 范围 (127 * 7 ≈ 900)
-	  Set_Motor_Speed(1, (y + x + w) * 7); // 左前
-	  Set_Motor_Speed(2, (y - x - w) * 7); // 右前
-	  Set_Motor_Speed(3, (y - x + w) * 7); // 左后
-	  Set_Motor_Speed(4, (y + x - w) * 7); // 右后
-
-	  HAL_Delay(20); // 50Hz 刷新率
   }
   /* USER CODE END Error_Handler_Debug */
 }
